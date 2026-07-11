@@ -21,7 +21,62 @@ Lua blockchain node implemented on OpenResty with:
 - pure Lua SHA-256 via the vendored `pure_lua_SHA` module
 - OpenSSL CLI for key generation and signature verification
 - LuaSocket + LuaSec for native TCP peer transport, local loopback RPC, and UDP gossip transport
+- SQLite (`lua-sql-sqlite3`) for persistent, transactional node state
 - Docker Compose for local runtime
+
+## Architecture
+
+A single container runs three cooperating processes, started by `entrypoint.sh`:
+
+1. **OpenResty / nginx worker** — serves the HTTP API and the static frontend on
+   port `8080`. Per-worker state (the in-memory chain, config, and peer table) is
+   initialised in `init_worker.lua`, and every request is dispatched by `app.lua`.
+2. **P2P daemon** (`p2p_daemon.lua`, port `19100`) — a LuaJIT process that speaks
+   the signed native TCP protocol over TLS: handshake/hello, headers sync
+   (`get_headers`), block push (`block`), and transaction relay with remote peers.
+3. **Gossip daemon** (`gossip_daemon.lua`, port `19090/udp`) — a LuaJIT process
+   that sends and receives UDP gossip announcements for peer directory fan-out and
+   fast discovery. Disabled by default in production unless plaintext gossip is
+   explicitly allowed.
+
+The two daemons never touch chain state directly. They bridge into the node over
+loopback HTTP (`http://127.0.0.1:8080`) using the peer-authenticated
+`POST /api/network/p2p/*` and `POST /api/network/gossip/announce` routes, so all
+state mutations still flow through the single nginx worker and its SQLite store.
+The P2P and gossip daemons are toggled by `BLOCKCHAIN_P2P_ENABLED` and
+`BLOCKCHAIN_GOSSIP_ENABLED`.
+
+### Published ports
+
+| Port        | Process       | Purpose                                            |
+| ----------- | ------------- | -------------------------------------------------- |
+| `8080/tcp`  | nginx worker  | HTTP API + static frontend                         |
+| `19100/tcp` | P2P daemon    | Signed native peer transport over TLS              |
+| `19090/udp` | gossip daemon | UDP gossip discovery announcements                 |
+
+All three are configurable via `BLOCKCHAIN_PORT`, `BLOCKCHAIN_P2P_PORT`, and
+`BLOCKCHAIN_GOSSIP_PORT` (see `docker-compose.yml`).
+
+### Source layout
+
+Application code lives under `src/main/lua/com/brianlukonsolo/`:
+
+- `app.lua` — HTTP request routing, policy enforcement, and API handlers
+- `init_worker.lua` — per-worker bootstrap of chain, config, and peer state
+- `p2p_daemon.lua` / `gossip_daemon.lua` — the two side-car network daemons
+- `entrypoint.sh`, `nginx.conf`, `mime.types` — container runtime configuration
+- `classes/` — core modules:
+  - `blockchain.lua` — blocks, transactions, mining, fork choice, and validation
+  - `config.lua` — environment-driven configuration and production guardrails
+  - `crypto.lua` — ECDSA key handling and signature verification via the OpenSSL CLI
+  - `network.lua` — peer records, admission control, health, and reputation
+  - `state_store.lua` / `storage.lua` — SQLite-backed transactional persistence
+  - `node_identity.lua` / `tls_identity.lua` — signed node identity and P2P TLS material
+  - `canonical_json.lua` / `json.lua` / `requests.lua` — encoding and HTTP helpers
+- `cryptography/pure_lua_SHA/` — vendored pure-Lua SHA-256 implementation
+- `static/` — the browser frontend (`index.html`, `app.js`, `styles.css`)
+
+Tests live under `src/test/` (see [Tests](#tests)).
 
 ## Local Usage
 
@@ -209,7 +264,12 @@ The frontend lives under `src/main/lua/com/brianlukonsolo/static/` and provides:
 
 ## Tests
 
-`src/test/lua/unit/blockchain_spec.lua` is a plain Lua integration-style test script executed inside the container with `luajit`.
+`./test.sh` runs the unit specs inside the container with `luajit`:
+
+- `src/test/lua/unit/blockchain_spec.lua` — an integration-style test of chain
+  behaviour (blocks, transactions, mining, and validation)
+- `src/test/lua/unit/config_spec.lua` — coverage of configuration loading and the
+  production readiness guardrails
 
 The Postman collection for the upgraded API is in:
 
