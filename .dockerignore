@@ -2,7 +2,9 @@
 .gitignore
 .idea
 *.iml
-target
-out
-src/main/lua/com/brianlukonsolo/logs
-src/main/lua/com/brianlukonsolo/*.tmp
+.env
+.tmp
+assets
+docs
+app/logs
+app/*.tmp

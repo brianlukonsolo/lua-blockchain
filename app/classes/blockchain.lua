@@ -1,6 +1,6 @@
 local canonical_json = require("classes.canonical_json")
 local crypto = require("classes.crypto")
-local hashing = require("cryptography.pure_lua_SHA.sha2")
+local hashing = require("classes.hashing")
 local StateStore = require("classes.state_store")
 local storage = require("classes.storage")
 

@@ -6,7 +6,7 @@ local cjson = require("classes.json")
 local canonical_json = require("classes.canonical_json")
 local config = require("classes.config")
 local requests = require("classes.requests")
-local sha = require("cryptography.pure_lua_SHA.sha2")
+local hashing = require("classes.hashing")
 
 local APP_VERSION = "9.0.0"
 local CONFIG = config.load(APP_VERSION)
@@ -177,7 +177,7 @@ local function build_announce(directory)
 
     local timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
     local tip_hash = tostring(directory.locator.tip_hash or "")
-    local message_id = sha.sha256(table.concat({
+    local message_id = hashing.sha256(table.concat({
         CONFIG.node_id,
         CONFIG.node_url,
         tostring(CONFIG.gossip_endpoint or ""),

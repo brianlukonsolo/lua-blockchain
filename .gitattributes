@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Files used inside the Linux container must keep LF line endings, even on Windows
+# checkouts. A CRLF ending breaks the "#!/bin/sh" line of entrypoint.sh.
+*.sh text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf
+.env.example text eol=lf
