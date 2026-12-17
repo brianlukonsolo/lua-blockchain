@@ -3,7 +3,7 @@ local canonical_json = require("classes.canonical_json")
 local config = require("classes.config")
 local bit = require("bit")
 local resty_lock = require("resty.lock")
-local sha = require("cryptography.pure_lua_SHA.sha2")
+local hashing = require("classes.hashing")
 local Blockchain = require("classes.blockchain")
 local crypto = require("classes.crypto")
 local network = require("classes.network")
@@ -112,6 +112,16 @@ local function read_request_body()
     return decoded
 end
 
+-- Unexpected errors carry a stack trace. Always log it, but only return it to the
+-- client outside production, so internal paths and code are not exposed publicly.
+local function public_error(err)
+    ngx.log(ngx.ERR, tostring(err))
+    if CONFIG.mode == "production" then
+        return "Internal server error"
+    end
+    return err
+end
+
 local function with_locked_blockchain(callback)
     local lock, lock_err = resty_lock:new("blockchain_locks", {
         timeout = 5,
@@ -136,7 +146,7 @@ local function with_locked_blockchain(callback)
     end
 
     if not ok then
-        return nil, result
+        return nil, public_error(result)
     end
 
     return true, result
@@ -361,7 +371,7 @@ local function handle_hash_route(uri)
         input = ngx.unescape_uri(input)
         return send_json(200, {
             input = input,
-            hash = sha.sha256(input)
+            hash = hashing.sha256(input)
         })
     end
 end
@@ -1174,6 +1184,6 @@ local ok, err = xpcall(handle_request, debug.traceback)
 if not ok then
     send_json(500, {
         error = "Unhandled server error",
-        details = err
+        details = public_error(err)
     })
 end

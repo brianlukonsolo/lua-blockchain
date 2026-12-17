@@ -1,5 +1,5 @@
 local canonical_json = require("classes.canonical_json")
-local hashing = require("cryptography.pure_lua_SHA.sha2")
+local hashing = require("classes.hashing")
 local storage = require("classes.storage")
 
 local crypto = {}
@@ -19,7 +19,7 @@ local function normalize_newlines(value)
 end
 
 local function encode_base64(value)
-    return (hashing.bin_to_base64(tostring(value or "")):gsub("%s+", ""))
+    return hashing.encode_base64(value)
 end
 
 local function decode_base64(value)
@@ -28,12 +28,7 @@ local function decode_base64(value)
         return nil
     end
 
-    local ok, decoded = pcall(hashing.base64_to_bin, normalized)
-    if not ok then
-        return nil
-    end
-
-    return decoded
+    return hashing.decode_base64(normalized)
 end
 
 local function allocate_paths(prefix)
