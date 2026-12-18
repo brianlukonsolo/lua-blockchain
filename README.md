@@ -2,6 +2,8 @@
   <img src="assets/logo.svg" alt="lua-blockchain logo" width="640">
 </p>
 
+<p align="center">🌐 <strong><a href="https://brianlukonsolo.github.io/lua-blockchain/">Explore the project page →</a></strong></p>
+
 <p align="center">
   <img alt="OpenResty" src="https://img.shields.io/badge/OpenResty-1.31.9.1-15A9DF">
   <img alt="LuaJIT" src="https://img.shields.io/badge/Lua-LuaJIT%202.1-2C2D72?logo=lua&logoColor=white">
@@ -12,6 +14,8 @@
 A **proof-of-work blockchain node** written in **Lua** 🌙⛓️
 
 It runs on **OpenResty** (nginx + LuaJIT) inside **Docker**. You get signed transactions, account balances, mining, a peer-to-peer network and a web console in the browser.
+
+The [GitHub Pages site](https://brianlukonsolo.github.io/lua-blockchain/) explains the architecture and includes a browser-only SHA-256 chain-link demonstration. It is a static project introduction; run Docker for the real node. Pages publishes the `docs/` folder from `main`, without a build step.
 
 ---
 
