@@ -71,7 +71,10 @@ The [GitHub Pages site](https://brianlukonsolo.github.io/lua-blockchain/) explai
 **🛡️ Operations**
 - 💾 Transactional **SQLite** storage on a persistent Docker volume
 - 🧯 Production guardrails: rate limits, admin and peer authentication, and readiness checks that refuse unsafe settings
-- 🗄️ One-call backups of the database, node identity and TLS keys
+- 🔐 Ready-made **HTTPS** front end (Caddy, automatic certificates), with rate limits applied to each real client
+- 👤 Runs as an **unprivileged user**, with security headers (CSP and more) on every response
+- 🗄️ One-call backups of the database and node keys, with **private keys encrypted**
+- ⚡ Fast reads: signatures are checked in-process and cached, and public lists are paged
 - 🖥️ A web console for wallets, mining, peers, the mempool and a block explorer
 
 ---
@@ -123,7 +126,7 @@ curl -X POST http://127.0.0.1:8080/api/mine \
 
 ## 🏗️ How it works
 
-One container runs three processes. `entrypoint.sh` starts them:
+One container runs three processes. `entrypoint.sh` starts them as the unprivileged `blockchain` user:
 
 ```mermaid
 flowchart LR
@@ -151,7 +154,7 @@ The two daemons never touch the database themselves. They pass everything to Ope
 
 - **OpenResty / LuaJIT** for the web server and the daemons
 - **SQLite** (`lua-sql-sqlite3`) for transactional chain storage
-- **OpenSSL**: SHA-256 through `lua-luaossl`, plus the `openssl` command for keys and signatures
+- **OpenSSL** through `lua-luaossl`: SHA-256, wallet keys, signatures and backup encryption, all in-process (the `openssl` command only makes the P2P TLS certificate)
 - **LuaSocket + LuaSec** for peer transport, loopback calls and UDP gossip
 - **Docker Compose** to run it all
 
@@ -166,13 +169,14 @@ lua-blockchain/
 │   ├── init_worker.lua       background peer maintenance
 │   ├── p2p_daemon.lua        TLS peer transport daemon
 │   ├── gossip_daemon.lua     UDP gossip daemon
-│   ├── entrypoint.sh         starts the daemons, then OpenResty
+│   ├── entrypoint.sh         drops to the unprivileged user, starts the daemons, then OpenResty
 │   ├── nginx.conf            OpenResty settings and routes
 │   ├── mime.types            content types for the web console
 │   ├── classes/
 │   │   ├── blockchain.lua    blocks, transactions, mining, fork choice, validation
 │   │   ├── config.lua        settings from environment variables, production guardrails
-│   │   ├── crypto.lua        wallet keys and signatures (OpenSSL)
+│   │   ├── crypto.lua        wallet keys, signatures and backup encryption (OpenSSL)
+│   │   ├── client_ip.lua     real client address behind a trusted reverse proxy
 │   │   ├── hashing.lua       SHA-256 and base64
 │   │   ├── network.lua       peer records, admission, health and reputation
 │   │   ├── state_store.lua   SQLite tables and queries
@@ -182,10 +186,12 @@ lua-blockchain/
 │   │   ├── canonical_json.lua, json.lua, requests.lua   encoding and HTTP helpers
 │   └── static/               🖥️ web console (index.html, app.js, styles.css, favicon.svg)
 ├── tests/                    🧪 test suites and the Postman collection (copied to /tests)
+├── deploy/https/Caddyfile     🔐 HTTPS reverse proxy settings (used by docker-compose.https.yml)
 ├── docs/                     🔐 threat model and security review checklist
 ├── assets/                   🎨 logo
 ├── Dockerfile
 ├── docker-compose.yml
+├── docker-compose.https.yml  🔐 adds Caddy in front of the node for HTTPS
 ├── .env.example              ⚙️ example production settings
 └── start.sh · stop.sh · test.sh · connect.sh · docker-build.sh
 ```
@@ -214,6 +220,39 @@ In production mode, `/api/ready` reports **not ready** until all of these are fi
 - 👛 server-side wallet creation is on
 
 In production, unexpected server errors return a plain `Internal server error` to the client. The full stack trace goes only to the server log.
+
+### 🔐 HTTPS
+
+`docker-compose.https.yml` puts [Caddy](https://caddyserver.com/) in front of the node. Caddy gets and renews a certificate by itself, so you only need a domain name:
+
+```sh
+BLOCKCHAIN_DOMAIN=node-1.example.com \
+  docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+```
+
+- 🌍 Point the domain's DNS at the machine and open ports `80` and `443`. Set `BLOCKCHAIN_NODE_URL=https://node-1.example.com` too.
+- 🚪 Port `8080` is no longer published, so the API is only reachable through Caddy. The P2P and gossip ports are still published directly.
+- 🧑‍🤝‍🧑 Rate limits count each real client. Caddy passes the client address in `X-Forwarded-For`, and the node believes that header **only** from Caddy's fixed address. A client cannot dodge its limit by sending a fake header.
+- 🧭 Caddy sits at `172.30.250.10` on its own network. If that subnet clashes with yours, set `BLOCKCHAIN_PROXY_SUBNET` and `BLOCKCHAIN_PROXY_IP`.
+
+Using your own proxy or load balancer instead? Set `BLOCKCHAIN_TRUSTED_PROXIES` to its address or range (for example `10.0.0.0/8`). Without it, `X-Forwarded-For` is ignored and every request counts against the address that connected.
+
+### 🗄️ Backups
+
+`POST /api/admin/backup` writes a consistent copy of the database, the public keys and the TLS certificate to `BLOCKCHAIN_BACKUP_DIR`, plus a JSON manifest.
+
+- 🔑 Set `BLOCKCHAIN_BACKUP_ENCRYPTION_KEY` (at least 32 characters) to include the node's private keys. They are written **encrypted** (AES-256 with a PBKDF2 key) as `*.pem.enc` files.
+- 🚫 Without that key, the private keys are left out, and the manifest says so. A backup never holds a plain-text private key.
+- 🧳 Keep the encryption key somewhere other than the node, and copy backups off the machine.
+
+To get a private key back, run this with the same key in `BLOCKCHAIN_BACKUP_ENCRYPTION_KEY` (the manifest has the command too):
+
+```sh
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+  -in FILE.enc -out FILE -pass env:BLOCKCHAIN_BACKUP_ENCRYPTION_KEY
+```
+
+To restore a node, stop it, then put the backup's `.db` file at `BLOCKCHAIN_DATA_FILE` and the decrypted keys at their `*_KEY_PATH` locations in the `blockchain_data` volume.
 
 <details>
 <summary>📋 <b>All settings</b> (values are the examples from <code>.env.example</code>)</summary>
@@ -262,6 +301,8 @@ In production, unexpected server errors return a plain `Internal server error` t
 | `BLOCKCHAIN_PUBLIC_RATE_LIMIT_PER_MINUTE` | `240` |
 | `BLOCKCHAIN_ADMIN_RATE_LIMIT_PER_MINUTE` | `60` |
 | `BLOCKCHAIN_PEER_RATE_LIMIT_PER_MINUTE` | `600` |
+| `BLOCKCHAIN_TRUSTED_PROXIES` | addresses or CIDR ranges of your reverse proxies, for example `172.30.250.10` (empty: trust none) |
+| `BLOCKCHAIN_BACKUP_ENCRYPTION_KEY` | a long random secret, 32 characters or more (empty: backups leave private keys out) |
 
 **🤝 Peers**
 
@@ -325,13 +366,15 @@ In production, unexpected server errors return a plain `Internal server error` t
 
 **Who can call it:** 🌍 anyone (rate limited) · 🔑 admin token, when one is set · 🤝 peer shared secret, when one is set
 
+Paged lists answer with `count`, `total`, `limit` and `offset` (blocks with `from_height`, `next_from_height` and `previous_from_height`), so a client can walk through them page by page.
+
 **🩺 Node**
 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | 🌍 | Liveness check |
 | `GET` | `/api/ready` | 🌍 | Readiness, including the production guardrails |
-| `GET` | `/api/info` | 🌍 | Node settings, capabilities and a chain summary |
+| `GET` | `/api/info` | 🌍 | Node settings, capabilities and a summary: the latest 25 blocks, top 25 accounts and first 25 pending transactions (`?from_height=&limit=` picks the blocks) |
 | `GET` | `/api/stats` | 🌍 | Chain statistics |
 | `GET` | `/api/hash/sha256/{string}` | 🌍 | SHA-256 of a string |
 
@@ -339,7 +382,7 @@ In production, unexpected server errors return a plain `Internal server error` t
 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/chain` | 🌍 | The whole chain |
+| `GET` | `/api/chain` | 🌍 | Blocks by height, the newest 25 by default (`?from_height=1&limit=200`, at most 200) |
 | `GET` | `/api/blocks/{index}` | 🌍 | One block by height |
 | `GET` | `/api/blocks/hash/{hash}` | 🌍 | One block by hash |
 | `GET` | `/api/headers` | 🌍 | Block headers (`?from_height=1&limit=32`) |
@@ -351,9 +394,9 @@ In production, unexpected server errors return a plain `Internal server error` t
 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/accounts` | 🌍 | All account balances |
+| `GET` | `/api/accounts` | 🌍 | Account balances, largest first (`?offset=0&limit=100`, at most 500) |
 | `GET` | `/api/accounts/{address}` | 🌍 | One account's balance and next nonce |
-| `GET` | `/api/transactions/pending` | 🌍 | The mempool (also `/api/mempool`) |
+| `GET` | `/api/transactions/pending` | 🌍 | The mempool (`?offset=0&limit=100`; also `/api/mempool`) |
 | `POST` | `/api/transactions` | 🌍 | Submit a signed transfer |
 | `POST` | `/api/wallets` | 🔑 | Create a wallet on the server (off by default) |
 
@@ -364,7 +407,7 @@ In production, unexpected server errors return a plain `Internal server error` t
 | `GET` | `/api/peers` | 🌍 | Known peers with their health |
 | `POST` | `/api/peers` | 🔑 | Register a peer |
 | `POST` | `/api/consensus/resolve` | 🔑 | Sync with peers and adopt the chain with the most work |
-| `POST` | `/api/admin/backup` | 🔑 | Back up the database, node identity and TLS keys to `BLOCKCHAIN_BACKUP_DIR` |
+| `POST` | `/api/admin/backup` | 🔑 | Back up the database and node keys to `BLOCKCHAIN_BACKUP_DIR` (see 🗄️ Backups under Configuration) |
 
 **🔁 Node-to-node** (used by peers and the local daemons)
 
@@ -416,6 +459,8 @@ Open **http://127.0.0.1:8080/** to:
 - 🤝 add peers, check their health and sync with them
 - 🔍 browse the mempool, an account leaderboard and a block explorer
 
+The console's Content-Security-Policy only lets scripts come from the node itself. Its fonts come from Google Fonts.
+
 ---
 
 ## 🧪 Tests
@@ -424,11 +469,14 @@ Open **http://127.0.0.1:8080/** to:
 ./test.sh
 ```
 
-This runs three test suites inside the container with `luajit`:
+This runs six test suites inside the container with `luajit`:
 
 | Test | Covers |
 | --- | --- |
 | `tests/hashing_spec.lua` | SHA-256 and base64 against the official test vectors |
+| `tests/crypto_spec.lua` | Wallet keys and signatures, including keys and signatures made by the `openssl` command and browser-style raw signatures |
+| `tests/client_ip_spec.lua` | Address parsing, trusted proxy ranges and spoofed `X-Forwarded-For` headers |
+| `tests/backup_spec.lua` | Backups: private keys encrypted or left out, and decryptable with the `openssl` command |
 | `tests/blockchain_spec.lua` | Blocks, transactions, mining, fork choice and validation |
 | `tests/config_spec.lua` | Loading settings and the production guardrails |
 
@@ -441,7 +489,9 @@ This runs three test suites inside the container with `luajit`:
 - 📄 `SECURITY.md` explains how to report a problem and what is in scope.
 - 🗺️ `docs/threat-model.md` lists the assets, trust boundaries and mitigations.
 - ✅ `docs/security-review-checklist.md` lists the review work still needed before calling this ready for a public network.
-- 🗄️ `POST /api/admin/backup` makes backups, but copying them off the machine and deciding how long to keep them is up to you.
+- 👤 Every process in the container runs as the unprivileged `blockchain` user, and the data volume is readable by that user only.
+- 🧱 Responses carry a Content-Security-Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and do not advertise the server version.
+- 🗄️ Backups encrypt private keys (see 🗄️ Backups under Configuration), but copying them off the machine and deciding how long to keep them is up to you.
 
 ---
 

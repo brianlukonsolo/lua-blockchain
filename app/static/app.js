@@ -19,27 +19,27 @@ const LESSON_ORDER = [
 
 const REVIEW_FINDINGS = [
   {
-    severity: "high",
-    title: "Public snapshot endpoints are still too heavy",
+    severity: "medium",
+    title: "Peer HTTP calls block nginx workers",
     summary:
-      "The public `/api/info` and `/api/chain` routes serialize the full chain, accounts, pending transactions, and peer views on every request. That is expensive and exposes more state than a public dashboard needs.",
-    action: "Add paginated and role-scoped read models for public consumers.",
-    source: "app.lua build_snapshot() and GET /api/info + GET /api/chain",
+      "Consensus sync, peer discovery and broadcasts call other nodes with blocking LuaSocket from inside nginx workers. A slow or unreachable peer holds that worker until the timeout, so a few bad peers can slow the whole API.",
+    action: "Move these calls to non-blocking cosockets (lua-resty-http), or hand them to the P2P daemon.",
+    source: "classes/network.lua and classes/requests.lua",
   },
   {
     severity: "medium",
-    title: "Readiness and public reads rebuild chain state on the request path",
+    title: "Reads still rebuild state from SQLite on each request",
     summary:
-      "The node constructs a blockchain instance and reloads SQLite state when serving readiness and snapshot-style GET requests. As chain size grows, probe cost and request latency rise linearly.",
-    action: "Introduce cached read models or a long-lived state service for non-mutating requests.",
-    source: "app.lua handle_ready(), build_blockchain(), blockchain.lua Blockchain.new() -> load()",
+      "Each request loads the chain from SQLite and replays account balances. Signatures are now checked in-process and cached, and a chain tip is validated once, so this costs about 12 ms at 1,000 transfers, but it still grows with the chain.",
+    action: "Keep a long-lived state service or incremental read models for large chains.",
+    source: "app.lua build_blockchain(), blockchain.lua Blockchain:load()",
   },
   {
-    severity: "medium",
-    title: "Backups remain only a local recovery primitive until exported safely",
+    severity: "low",
+    title: "Backups stay on the node until you copy them",
     summary:
-      "Backups include the SQLite snapshot and node identity material. That is useful for recovery, but it also means backup compromise is effectively node compromise unless retention, encryption, and export policy are handled outside the app.",
-    action: "Ship backups off-node, encrypt them, and rotate backup access separately from node access.",
+      "Private keys in backups are encrypted with BLOCKCHAIN_BACKUP_ENCRYPTION_KEY, or left out when no key is set, so a leaked backup no longer hands over the node identity. Backups are still written next to the live data.",
+    action: "Copy backups off the node regularly, keep the encryption key elsewhere, and set a retention policy.",
     source: "blockchain.lua create_backup()",
   },
 ];
@@ -678,9 +678,11 @@ function renderPending() {
 
 function renderChain() {
   const chain = state.info.snapshot.chain || [];
+  // the node sends only the newest blocks; the total comes from the pagination info
+  const totalBlocks = state.info.snapshot.pagination?.chain?.total ?? chain.length;
   const recentBlocks = [...chain].slice(-CHAIN_RENDER_LIMIT).reverse();
-  const intro = chain.length > CHAIN_RENDER_LIMIT
-    ? `<article class="summary-card"><strong>Chain window</strong><div class="summary-value">Showing latest ${CHAIN_RENDER_LIMIT} of ${chain.length} blocks</div></article>`
+  const intro = totalBlocks > recentBlocks.length
+    ? `<article class="summary-card"><strong>Chain window</strong><div class="summary-value">Showing latest ${recentBlocks.length} of ${totalBlocks} blocks</div></article>`
     : "";
 
   const blocks = recentBlocks

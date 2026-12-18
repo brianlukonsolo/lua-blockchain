@@ -51,7 +51,9 @@ local ENV_KEYS = {
     "BLOCKCHAIN_P2P_TLS_KEY_PATH",
     "BLOCKCHAIN_NODE_IDENTITY_PRIVATE_KEY_PATH",
     "BLOCKCHAIN_NODE_IDENTITY_PUBLIC_KEY_PATH",
-    "BLOCKCHAIN_GOSSIP_ENABLED"
+    "BLOCKCHAIN_GOSSIP_ENABLED",
+    "BLOCKCHAIN_TRUSTED_PROXIES",
+    "BLOCKCHAIN_BACKUP_ENCRYPTION_KEY"
 }
 
 local function set_env(name, value)
@@ -175,6 +177,43 @@ with_env(merge_env({
     local cfg = config.load("test")
     assert_true(not cfg.is_valid, "production config should reject non-https bootstrap peers")
     assert_contains(cfg.errors, "BLOCKCHAIN_BOOTSTRAP_PEERS must only contain https URLs in production mode: http://node-2.example.com")
+end)
+
+with_env(merge_env({
+    BLOCKCHAIN_TRUSTED_PROXIES = "172.30.250.10, 10.0.0.0/8,2001:db8::/32"
+}), function()
+    local cfg = config.load("test")
+    assert_true(cfg.is_valid, table.concat(cfg.errors or {}, "\n"))
+    assert_true(#cfg.trusted_proxy_ranges == 3, "trusted proxies should be parsed")
+end)
+
+with_env(merge_env({
+    BLOCKCHAIN_TRUSTED_PROXIES = "172.30.250.10,proxy.example.com"
+}), function()
+    local cfg = config.load("test")
+    assert_true(not cfg.is_valid, "a trusted proxy must be an IP address or range")
+    assert_contains(cfg.errors, "BLOCKCHAIN_TRUSTED_PROXIES has an invalid trusted proxy address: proxy.example.com")
+end)
+
+with_env(valid_production_env, function()
+    local cfg = config.load("test")
+    assert_true(#cfg.trusted_proxy_ranges == 0, "no trusted proxies by default")
+    assert_true(cfg.backup_encryption_key == "", "no backup encryption key by default")
+end)
+
+with_env(merge_env({
+    BLOCKCHAIN_BACKUP_ENCRYPTION_KEY = "too-short"
+}), function()
+    local cfg = config.load("test")
+    assert_true(not cfg.is_valid, "a short backup encryption key should be rejected")
+    assert_contains(cfg.errors, "BLOCKCHAIN_BACKUP_ENCRYPTION_KEY must be at least 32 characters")
+end)
+
+with_env(merge_env({
+    BLOCKCHAIN_BACKUP_ENCRYPTION_KEY = "cccccccccccccccccccccccccccccccc"
+}), function()
+    local cfg = config.load("test")
+    assert_true(cfg.is_valid, table.concat(cfg.errors or {}, "\n"))
 end)
 
 print("All config tests passed")

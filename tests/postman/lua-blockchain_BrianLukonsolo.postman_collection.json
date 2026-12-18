@@ -62,6 +62,51 @@
       }
     },
     {
+      "name": "chain page by height",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8080/api/chain?from_height=1&limit=25",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8080",
+          "path": ["api", "chain"],
+          "query": [{"key": "from_height", "value": "1"}, {"key": "limit", "value": "25"}]
+        }
+      }
+    },
+    {
+      "name": "accounts page",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8080/api/accounts?limit=100&offset=0",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8080",
+          "path": ["api", "accounts"],
+          "query": [{"key": "limit", "value": "100"}, {"key": "offset", "value": "0"}]
+        }
+      }
+    },
+    {
+      "name": "pending transactions page",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8080/api/transactions/pending?limit=100&offset=0",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8080",
+          "path": ["api", "transactions", "pending"],
+          "query": [{"key": "limit", "value": "100"}, {"key": "offset", "value": "0"}]
+        }
+      }
+    },
+    {
       "name": "add transaction",
       "request": {
         "method": "POST",

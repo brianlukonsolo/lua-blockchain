@@ -1,0 +1,15 @@
+# HTTPS in front of the lua-blockchain node.
+# Caddy gets and renews a certificate for BLOCKCHAIN_DOMAIN by itself (Let's Encrypt or
+# ZeroSSL). The domain's DNS must point at this machine, and ports 80 and 443 must be open.
+{$BLOCKCHAIN_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Caddy sets X-Forwarded-For to the real client address. The node trusts that
+	# header only from Caddy's fixed address (BLOCKCHAIN_TRUSTED_PROXIES).
+	reverse_proxy lua_blockchain:8080
+}

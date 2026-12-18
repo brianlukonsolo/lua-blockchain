@@ -1,0 +1,47 @@
+# Puts Caddy in front of the node for automatic HTTPS. Use it on top of the main file:
+#
+#   BLOCKCHAIN_DOMAIN=node-1.example.com docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+#
+# The HTTP API is then only reachable through Caddy (ports 80 and 443). The P2P and
+# gossip ports are still published directly, because they are not HTTP.
+services:
+  lua_blockchain:
+    ports: !override
+      - "${BLOCKCHAIN_P2P_PORT:-19100}:${BLOCKCHAIN_P2P_PORT:-19100}"
+      - "${BLOCKCHAIN_GOSSIP_PORT:-19090}:${BLOCKCHAIN_GOSSIP_PORT:-19090}/udp"
+    environment:
+      # believe X-Forwarded-For only when it comes from Caddy
+      BLOCKCHAIN_TRUSTED_PROXIES: "${BLOCKCHAIN_PROXY_IP:-172.30.250.10}"
+    networks:
+      - edge
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: "lua-blockchain-caddy"
+    restart: unless-stopped
+    depends_on:
+      - lua_blockchain
+    ports:
+      - "${BLOCKCHAIN_HTTP_PORT:-80}:80"
+      - "${BLOCKCHAIN_HTTPS_PORT:-443}:443"
+      - "${BLOCKCHAIN_HTTPS_PORT:-443}:443/udp"
+    environment:
+      BLOCKCHAIN_DOMAIN: "${BLOCKCHAIN_DOMAIN:?set BLOCKCHAIN_DOMAIN to the public domain name of this node}"
+    volumes:
+      - ./deploy/https/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: "${BLOCKCHAIN_PROXY_IP:-172.30.250.10}"
+
+networks:
+  # a fixed subnet so Caddy's address is known; change both values if it clashes
+  edge:
+    ipam:
+      config:
+        - subnet: "${BLOCKCHAIN_PROXY_SUBNET:-172.30.250.0/24}"
+
+volumes:
+  caddy_data:
+  caddy_config:
