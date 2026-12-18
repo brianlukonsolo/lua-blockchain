@@ -1,0 +1,36 @@
+{
+  "displayname": "Lua blockchain",
+  "total_code_lines": 9769,
+  "languages": [
+    {
+      "language": "Lua",
+      "lines": 6900
+    },
+    {
+      "language": "JavaScript",
+      "lines": 1249
+    },
+    {
+      "language": "CSS",
+      "lines": 777
+    },
+    {
+      "language": "HTML",
+      "lines": 716
+    },
+    {
+      "language": "YAML",
+      "lines": 83
+    },
+    {
+      "language": "Shell",
+      "lines": 30
+    },
+    {
+      "language": "Dockerfile",
+      "lines": 14
+    }
+  ],
+  "as_of": "2026-12-18",
+  "method_label": "First-party source + tests; scc 4.1.0; excludes blank/comment, vendor, generated, docs and data"
+}

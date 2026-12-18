@@ -19,6 +19,37 @@ The [GitHub Pages site](https://brianlukonsolo.github.io/lua-blockchain/) explai
 
 ---
 
+<!-- project-demo:start -->
+## 🎬 30-second recorded demo
+
+
+<!-- source-stats:start -->
+📏 **9,769 source lines of code** · **Languages:** Lua, JavaScript, CSS, HTML, YAML, Shell, Dockerfile.
+
+<details>
+<summary>Exact source lines by language</summary>
+
+| Language | Source lines |
+| --- | ---: |
+| Lua | 6,900 |
+| JavaScript | 1,249 |
+| CSS | 777 |
+| HTML | 716 |
+| YAML | 83 |
+| Shell | 30 |
+| Dockerfile | 14 |
+| **Total** | **9,769** |
+
+</details>
+
+<sub>First-party source + tests; scc 4.1.0; excludes blank/comment, vendor, generated, docs and data Counted 18 Dec 2026.</sub>
+<!-- source-stats:end -->
+
+<p align="center"><img src="docs/site/demo.gif" width="840" alt="Lua blockchain — 30-second recorded demonstration"></p>
+
+30-second browser SHA-256 demonstration: alter a block, inspect its broken link, rebuild links and reset. This is the simplified browser model, rather than mining or a Lua node.
+<!-- project-demo:end -->
+
 ## ✨ Features
 
 **⛓️ Chain**
