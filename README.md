@@ -24,21 +24,21 @@ The [GitHub Pages site](https://brianlukonsolo.github.io/lua-blockchain/) explai
 
 
 <!-- source-stats:start -->
-📏 **9,769 source lines of code** · **Languages:** Lua, JavaScript, CSS, HTML, YAML, Shell, Dockerfile.
+📏 **10,459 source lines of code** · **Languages:** Lua, JavaScript, CSS, HTML, YAML, Shell, Dockerfile.
 
 <details>
 <summary>Exact source lines by language</summary>
 
 | Language | Source lines |
 | --- | ---: |
-| Lua | 6,900 |
-| JavaScript | 1,249 |
+| Lua | 7,538 |
+| JavaScript | 1,251 |
 | CSS | 777 |
 | HTML | 716 |
-| YAML | 83 |
-| Shell | 30 |
-| Dockerfile | 14 |
-| **Total** | **9,769** |
+| YAML | 121 |
+| Shell | 40 |
+| Dockerfile | 16 |
+| **Total** | **10,459** |
 
 </details>
 
