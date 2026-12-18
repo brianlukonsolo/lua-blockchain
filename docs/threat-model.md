@@ -28,6 +28,10 @@
 - optional peer ID allowlists
 - peer caps per observed IP and subnet
 - admin authentication and route rate limiting
+- rate limits keyed on the real client address, with `X-Forwarded-For` trusted only from configured proxies
+- unprivileged container processes and owner-only data files
+- a strict Content-Security-Policy for the browser console, which holds wallet keys in memory
+- encrypted private keys in backups
 
 ## Open Risks
 

@@ -1,3 +1,5 @@
+local client_ip = require("classes.client_ip")
+
 local config = {}
 
 local function trim(value)
@@ -116,7 +118,10 @@ function config.load(app_version)
         allowed_peer_ids = parse_list(os.getenv("BLOCKCHAIN_ALLOWED_PEER_IDS")),
         allow_plaintext_gossip = parse_boolean(os.getenv("BLOCKCHAIN_ALLOW_PLAINTEXT_GOSSIP"), false),
         bootstrap_peers = parse_list(os.getenv("BLOCKCHAIN_BOOTSTRAP_PEERS")),
+        trusted_proxies = parse_list(os.getenv("BLOCKCHAIN_TRUSTED_PROXIES")),
         backup_dir = trim(os.getenv("BLOCKCHAIN_BACKUP_DIR")),
+        -- not trimmed: it must match exactly what `openssl enc -pass env:...` reads
+        backup_encryption_key = os.getenv("BLOCKCHAIN_BACKUP_ENCRYPTION_KEY") or "",
         peer_discovery_fanout = parse_number(os.getenv("BLOCKCHAIN_PEER_DISCOVERY_FANOUT"), 8),
         peer_advertised_limit = parse_number(os.getenv("BLOCKCHAIN_PEER_ADVERTISED_LIMIT"), 16),
         peer_backoff_base_seconds = parse_number(os.getenv("BLOCKCHAIN_PEER_BACKOFF_BASE_SECONDS"), 15),
@@ -210,6 +215,17 @@ function config.load(app_version)
     end
 
     local errors = {}
+
+    -- reverse proxies whose X-Forwarded-For header is believed (see classes/client_ip.lua)
+    local proxy_ranges, proxy_errors = client_ip.parse_ranges(cfg.trusted_proxies)
+    cfg.trusted_proxy_ranges = proxy_ranges
+    for _, proxy_error in ipairs(proxy_errors) do
+        errors[#errors + 1] = "BLOCKCHAIN_TRUSTED_PROXIES has an " .. proxy_error
+    end
+
+    if cfg.backup_encryption_key ~= "" and #cfg.backup_encryption_key < 32 then
+        errors[#errors + 1] = "BLOCKCHAIN_BACKUP_ENCRYPTION_KEY must be at least 32 characters"
+    end
     if cfg.chain_id == "" then
         errors[#errors + 1] = "BLOCKCHAIN_CHAIN_ID is required"
     end

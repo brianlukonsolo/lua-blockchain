@@ -316,10 +316,12 @@ local backup_dir = test_path .. ".backups"
 cleanup_tree(backup_dir)
 local backup_manifest = assert(reloaded:create_backup({
     backup_dir = backup_dir,
-    label = "spec"
+    label = "spec",
+    encryption_key = "spec-backup-encryption-key-0123456789"
 }))
 assert_true(backup_manifest.files.database ~= nil, "backups should include a SQLite snapshot")
-assert_true(backup_manifest.files["node-identity-private.pem"] ~= nil, "backups should include the node identity private key when present")
+assert_true(backup_manifest.files["node-identity-private.pem"] == nil, "backups must never hold a plaintext private key")
+assert_true(backup_manifest.files["node-identity-private.pem.enc"] ~= nil, "backups should include the node identity private key, encrypted, when present")
 assert_true(backup_manifest.files["node-identity-public.pem"] ~= nil, "backups should include the node identity public key when present")
 assert_true(io.open(backup_manifest.files.database, "r") ~= nil, "backup database file should exist")
 assert_true(io.open(backup_manifest.manifest, "r") ~= nil, "backup manifest file should exist")

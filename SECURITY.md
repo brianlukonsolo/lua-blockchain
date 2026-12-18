@@ -19,6 +19,11 @@ The repo now includes:
 - peer admission controls with optional peer ID allowlists
 - per-IP and per-subnet peer caps
 - rate limiting and admin/peer shared-secret controls on HTTP endpoints
+- per-client rate limits behind a reverse proxy, trusting `X-Forwarded-For` only from `BLOCKCHAIN_TRUSTED_PROXIES`
+- an optional HTTPS front end (`docker-compose.https.yml`, Caddy)
+- all container processes running as an unprivileged user, with owner-only permissions on `/app/data`
+- security headers on every HTTP response (Content-Security-Policy, frame, sniffing and referrer policies) and no server version banner
+- backups that encrypt node private keys with `BLOCKCHAIN_BACKUP_ENCRYPTION_KEY`, or leave them out
 
 The repo does not yet claim:
 
@@ -35,3 +40,5 @@ The repo does not yet claim:
 - restrict or disable UDP gossip on public internet deployments
 - back up `/app/data/` and protect it as node-critical state
 - use `POST /api/admin/backup` with an admin token for consistent in-process snapshots
+- set `BLOCKCHAIN_BACKUP_ENCRYPTION_KEY` so backups include the node keys encrypted, and keep that key off the node
+- serve the HTTP API over HTTPS (for example with `docker-compose.https.yml`) and set `BLOCKCHAIN_TRUSTED_PROXIES` for any proxy in front of the node

@@ -114,11 +114,13 @@ function StateStore:open()
         return nil, err
     end
 
+    -- busy_timeout comes first, so the statements after it wait for a busy database
+    -- (for example during another connection's checkpoint) instead of failing at once
     local statements = {
+        "PRAGMA busy_timeout=5000",
         "PRAGMA journal_mode=WAL",
         "PRAGMA synchronous=FULL",
-        "PRAGMA foreign_keys=ON",
-        "PRAGMA busy_timeout=5000"
+        "PRAGMA foreign_keys=ON"
     }
 
     for _, statement in ipairs(statements) do
@@ -280,6 +282,15 @@ function StateStore:load_state()
     local conn, err = self:open()
     if not conn then
         return nil, err
+    end
+
+    -- One read transaction, so every query below sees the same snapshot. Without it,
+    -- a block saved between two queries gives a mix of old and new state. Closing
+    -- the connection on an error path ends the transaction.
+    local began, begin_err = self:execute(conn, "BEGIN")
+    if not began then
+        conn:close()
+        return nil, begin_err
     end
 
     local block_count, block_count_err = self:fetch_count(conn, "blocks")
@@ -489,6 +500,7 @@ function StateStore:load_state()
         }
     end
 
+    self:execute(conn, "COMMIT")
     conn:close()
     return {
         meta = meta,

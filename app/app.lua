@@ -7,6 +7,7 @@ local hashing = require("classes.hashing")
 local Blockchain = require("classes.blockchain")
 local crypto = require("classes.crypto")
 local network = require("classes.network")
+local client_ip = require("classes.client_ip")
 
 local APP_VERSION = "9.0.0"
 local CONFIG = config.load(APP_VERSION)
@@ -172,8 +173,10 @@ local function constant_time_equals(left, right)
     return diff == 0
 end
 
+-- The real client address, also behind a trusted reverse proxy. Rate limits key on it.
 local function get_client_identity()
-    return trim(ngx.var.remote_addr) ~= "" and ngx.var.remote_addr or "unknown"
+    local address = client_ip.resolve(ngx.var.remote_addr, ngx.req.get_headers()["x-forwarded-for"], CONFIG.trusted_proxy_ranges)
+    return address ~= "" and address or "unknown"
 end
 
 local function check_rate_limit(bucket, limit)
@@ -289,17 +292,120 @@ local function ensure_config_is_ready()
     }
 end
 
-local function build_snapshot(blockchain)
-    local valid, reason = blockchain:validate_chain(blockchain:get_chain())
+-- Public responses are paged so their size stays bounded as the chain grows.
+local SNAPSHOT_LIST_LIMIT = 25
+local CHAIN_PAGE_DEFAULT = 25
+local CHAIN_PAGE_MAX = 200
+local LIST_PAGE_DEFAULT = 100
+local LIST_PAGE_MAX = 500
+
+local function parse_whole_number(value)
+    local number = tonumber(value)
+    if not number or number ~= number or number == math.huge or number == -math.huge then
+        return nil
+    end
+    return math.floor(number)
+end
+
+-- limit/offset from the query string, clamped to sane bounds
+local function parse_page(args, default_limit, max_limit)
+    local limit = parse_whole_number(args and args.limit) or default_limit
+    if limit < 1 then
+        limit = default_limit
+    end
+    limit = math.min(limit, max_limit)
+    local offset = math.max(0, parse_whole_number(args and args.offset) or 0)
+    return limit, offset
+end
+
+local function slice(list, first, last)
+    local result = {}
+    for index = math.max(first, 1), math.min(last, #list) do
+        result[#result + 1] = list[index]
+    end
+    return result
+end
+
+local function page_of(list, limit, offset)
+    return {
+        items = slice(list, offset + 1, offset + limit),
+        total = #list,
+        limit = limit,
+        offset = offset
+    }
+end
+
+local function accounts_by_balance(blockchain)
+    local accounts = blockchain:get_accounts()
+    table.sort(accounts, function(left, right)
+        local left_balance = tonumber(left.pending_balance) or 0
+        local right_balance = tonumber(right.pending_balance) or 0
+        if left_balance ~= right_balance then
+            return left_balance > right_balance
+        end
+        return tostring(left.address) < tostring(right.address)
+    end)
+    return accounts
+end
+
+-- A window of blocks by height. Without from_height it is the newest `limit` blocks.
+local function chain_window(chain, args)
+    local total = #chain
+    local limit = parse_page(args, CHAIN_PAGE_DEFAULT, CHAIN_PAGE_MAX)
+    local from_height = parse_whole_number(args and args.from_height)
+    if not from_height then
+        from_height = total - limit + 1
+    end
+    from_height = math.max(1, math.min(from_height, math.max(total, 1)))
+    local to_height = math.min(from_height + limit - 1, total)
+
+    local window = {
+        from_height = from_height,
+        to_height = to_height,
+        limit = limit,
+        total = total
+    }
+    if from_height > 1 then
+        window.previous_from_height = math.max(1, from_height - limit)
+    end
+    if to_height < total then
+        window.next_from_height = to_height + 1
+    end
+
+    return slice(chain, from_height, to_height), window
+end
+
+-- Summary of the node for dashboards: newest blocks, the largest accounts and the
+-- oldest pending transactions, each bounded, plus totals and where to page for more.
+local function build_snapshot(blockchain, chain_args)
+    local valid, reason = blockchain:validate_chain_once()
+    local blocks, window = chain_window(blockchain:get_chain(), chain_args)
+    local accounts = accounts_by_balance(blockchain)
+    local pending_transactions = blockchain:get_pending_transactions()
+
     return {
         meta = blockchain:get_meta(),
         stats = blockchain:get_stats(),
         validation = { valid = valid, reason = reason },
-        chain = blockchain:get_chain(),
-        pending_transactions = blockchain:get_pending_transactions(),
+        chain = blocks,
+        pending_transactions = slice(pending_transactions, 1, SNAPSHOT_LIST_LIMIT),
         peers = blockchain:get_peers(),
         peer_records = blockchain:get_public_peer_records(),
-        accounts = blockchain:get_accounts()
+        accounts = slice(accounts, 1, SNAPSHOT_LIST_LIMIT),
+        pagination = {
+            chain = window,
+            accounts = {
+                returned = math.min(#accounts, SNAPSHOT_LIST_LIMIT),
+                total = #accounts,
+                order = "pending_balance descending",
+                more = "/api/accounts?limit=" .. LIST_PAGE_DEFAULT .. "&offset=0"
+            },
+            pending_transactions = {
+                returned = math.min(#pending_transactions, SNAPSHOT_LIST_LIMIT),
+                total = #pending_transactions,
+                more = "/api/transactions/pending?limit=" .. LIST_PAGE_DEFAULT .. "&offset=0"
+            }
+        }
     }
 end
 
@@ -398,7 +504,7 @@ local function handle_ready()
     end
 
     local blockchain = build_blockchain()
-    local valid, reason = blockchain:validate_chain(blockchain:get_chain())
+    local valid, reason = blockchain:validate_chain_once()
     if not valid then
         return send_json(503, {
             status = "error",
@@ -480,7 +586,7 @@ local function handle_request()
                 health = "/api/health",
                 ready = "/api/ready",
                 info = "/api/info",
-                chain = "/api/chain",
+                chain = "/api/chain?limit=25&from_height={height}",
                 headers = "/api/headers?from_height=1&limit=32",
                 locator = "/api/locator",
                 network_peers = "GET /api/network/peers (peer-authenticated)",
@@ -489,9 +595,9 @@ local function handle_request()
                 gossip_announce = "POST /api/network/gossip/announce (peer-authenticated local daemon)",
                 block_by_hash = "/api/blocks/hash/{hash}",
                 stats = "/api/stats",
-                accounts = "/api/accounts",
+                accounts = "/api/accounts?limit=100&offset=0",
                 account = "/api/accounts/{address}",
-                pending_transactions = "/api/transactions/pending",
+                pending_transactions = "/api/transactions/pending?limit=100&offset=0",
                 create_wallet = CONFIG.enable_server_wallets and "POST /api/wallets" or "disabled",
                 create_transaction = "POST /api/transactions",
                 mine = "POST /api/mine",
@@ -700,7 +806,7 @@ local function handle_request()
 
     if method == "GET" and (uri == "/api/chain" or uri == "/get_chain") then
         local blockchain = build_blockchain()
-        return send_json(200, build_snapshot(blockchain))
+        return send_json(200, build_snapshot(blockchain, args))
     end
 
     if method == "GET" and uri == "/api/stats" then
@@ -744,19 +850,29 @@ local function handle_request()
 
     if method == "GET" and (uri == "/api/transactions/pending" or uri == "/api/mempool") then
         local blockchain = build_blockchain()
-        local pending_transactions = blockchain:get_pending_transactions()
+        -- the mempool is capped by max_pending_transactions, so that is also the page cap
+        local limit, offset = parse_page(args, LIST_PAGE_DEFAULT, math.max(CONFIG.max_pending_transactions, 1))
+        local page = page_of(blockchain:get_pending_transactions(), limit, offset)
         return send_json(200, {
-            pending_transactions = pending_transactions,
-            count = #pending_transactions
+            pending_transactions = page.items,
+            count = #page.items,
+            total = page.total,
+            limit = page.limit,
+            offset = page.offset
         })
     end
 
     if method == "GET" and uri == "/api/accounts" then
         local blockchain = build_blockchain()
-        local accounts = blockchain:get_accounts()
+        local limit, offset = parse_page(args, LIST_PAGE_DEFAULT, LIST_PAGE_MAX)
+        local page = page_of(accounts_by_balance(blockchain), limit, offset)
         return send_json(200, {
-            accounts = accounts,
-            count = #accounts
+            accounts = page.items,
+            count = #page.items,
+            total = page.total,
+            limit = page.limit,
+            offset = page.offset,
+            order = "pending_balance descending"
         })
     end
 
@@ -798,7 +914,8 @@ local function handle_request()
         local ok, result = with_locked_blockchain(function(locked_blockchain)
             local manifest, backup_err = locked_blockchain:create_backup({
                 backup_dir = CONFIG.backup_dir,
-                label = payload.label
+                label = payload.label,
+                encryption_key = CONFIG.backup_encryption_key
             })
             if not manifest then
                 return {

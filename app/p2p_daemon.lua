@@ -14,7 +14,16 @@ local APP_VERSION = "9.0.0"
 local CONFIG = config.load(APP_VERSION)
 local LOCAL_NODE_URL = "http://127.0.0.1:8080"
 
-math.randomseed(os.time() + tonumber(tostring({}):match("0x(.*)"), 16))
+-- microseconds make the seed differ between nodes started in the same second
+math.randomseed(os.time() + tonumber(tostring({}):match("0x(.*)"), 16) + math.floor((socket.gettime() % 1) * 1000000))
+
+-- The daemon handles one connection at a time. If two nodes dial each other at the
+-- same moment, each waits on its own outbound handshake while the other is not
+-- accepting, and both time out. A random spread of 0.5x to 1.5x the interval stops
+-- them from staying in step and colliding on every round.
+local function next_connect_delay()
+    return CONFIG.p2p_connect_interval_seconds * (0.5 + math.random())
+end
 
 local function trim(value)
     return tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -826,7 +835,8 @@ end
 local server = assert(socket.bind(CONFIG.p2p_bind_host, CONFIG.p2p_port))
 assert(server:settimeout(0))
 
-local next_connect_at = 0
+-- the first round is spread out too, because nodes are often started together
+local next_connect_at = socket.gettime() + math.random() * CONFIG.p2p_connect_interval_seconds
 
 while true do
     local client = server:accept()
@@ -847,7 +857,8 @@ while true do
     local now = socket.gettime()
     if now >= next_connect_at then
         local local_directory = build_local_directory()
-        local pending_payload = local_get_json("/api/transactions/pending")
+        -- the whole mempool is relayed, so ask for all of it (it is capped by config)
+        local pending_payload = local_get_json("/api/transactions/pending?limit=" .. tostring(CONFIG.max_pending_transactions))
 
         if type(local_directory) == "table" then
             for _, target in ipairs(collect_targets(local_directory)) do
@@ -858,8 +869,11 @@ while true do
             end
         end
 
-        next_connect_at = now + CONFIG.p2p_connect_interval_seconds
+        next_connect_at = socket.gettime() + next_connect_delay()
     end
 
-    socket.sleep(CONFIG.p2p_poll_interval_seconds)
+    -- Wait for an inbound connection or the next outbound round, whichever comes
+    -- first. Waking at once for a connecting peer keeps it from waiting on this node.
+    local wait = math.min(CONFIG.p2p_poll_interval_seconds, math.max(0, next_connect_at - socket.gettime()))
+    socket.select({ server }, nil, wait)
 end

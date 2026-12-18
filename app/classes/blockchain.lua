@@ -9,6 +9,9 @@ Blockchain.__index = Blockchain
 
 local EPSILON = 0.000001
 
+-- Chain tips this process has already fully validated, by data file (see Blockchain:load)
+local validated_tips = {}
+
 local function utc_now()
     return os.date("!%Y-%m-%dT%H:%M:%SZ")
 end
@@ -1635,9 +1638,40 @@ function Blockchain:create_backup(options)
         database = backup_path
     }
 
-    local function copy_optional(source_path, suffix)
+    -- Private keys are only written encrypted. Without an encryption key they are left
+    -- out, so a leaked backup never hands over the node's identity.
+    local encryption_key = options and options.encryption_key or ""
+    local skipped_private_keys = {}
+
+    local function copy_optional(source_path, suffix, is_private_key)
         local source = trim(source_path)
         if source == "" or not storage.file_exists(source) then
+            return true
+        end
+
+        if is_private_key then
+            if encryption_key == "" then
+                skipped_private_keys[#skipped_private_keys + 1] = suffix
+                return true
+            end
+
+            local contents = storage.read_file(source)
+            if not contents then
+                return nil, "Unable to read " .. suffix .. " for backup"
+            end
+
+            local encrypted, encrypt_err = crypto.encrypt_backup(contents, encryption_key)
+            if not encrypted then
+                return nil, encrypt_err
+            end
+
+            local destination = prefix .. "-" .. suffix .. ".enc"
+            local wrote, write_err = storage.write_file(destination, encrypted)
+            if not wrote then
+                return nil, write_err
+            end
+
+            files[suffix .. ".enc"] = destination
             return true
         end
 
@@ -1651,7 +1685,7 @@ function Blockchain:create_backup(options)
         return true
     end
 
-    local copied, copy_err = copy_optional(self.node_identity_private_key_path, "node-identity-private.pem")
+    local copied, copy_err = copy_optional(self.node_identity_private_key_path, "node-identity-private.pem", true)
     if not copied then
         return nil, copy_err
     end
@@ -1661,7 +1695,7 @@ function Blockchain:create_backup(options)
         return nil, copy_err
     end
 
-    copied, copy_err = copy_optional(self.p2p_tls_key_path, "p2p-tls-key.pem")
+    copied, copy_err = copy_optional(self.p2p_tls_key_path, "p2p-tls-key.pem", true)
     if not copied then
         return nil, copy_err
     end
@@ -1684,7 +1718,15 @@ function Blockchain:create_backup(options)
             node_id = self.node_id,
             node_url = self.node_url
         },
-        files = files
+        files = files,
+        private_keys = encryption_key ~= "" and {
+            encrypted = true,
+            decrypt_with = crypto.BACKUP_DECRYPT_COMMAND
+        } or {
+            encrypted = false,
+            skipped = skipped_private_keys,
+            note = "Set BLOCKCHAIN_BACKUP_ENCRYPTION_KEY to include private keys, encrypted"
+        }
     }
 
     local wrote_manifest, manifest_err = storage.atomic_write_json(manifest_path, manifest)
@@ -1753,7 +1795,7 @@ function Blockchain:load()
         error("Persisted chain is invalid: " .. tostring(normalize_err or "chain is empty"))
     end
 
-    local valid_chain, validation_err = self:validate_chain(normalized_chain)
+    local valid_chain, validation_err = self:validate_chain_once(normalized_chain)
     if not valid_chain then
         error("Persisted chain failed validation: " .. tostring(validation_err))
     end
@@ -1900,6 +1942,26 @@ function Blockchain:simulate_pending_transactions(confirmed_state, pending_trans
         rejected = rejected,
         state = state
     }
+end
+
+-- Each request loads the chain again, but it only changes when a block is added, and
+-- that always goes through validated code. So a chain is validated in full the first
+-- time this process sees its tip, and that result is reused while the tip is the same.
+-- Use validate_chain() to force a full check.
+function Blockchain:validate_chain_once(chain)
+    chain = chain or self.chain
+    local tip = type(chain) == "table" and chain[#chain] or nil
+    local known_tip = validated_tips[self.file_name]
+    if tip and known_tip and known_tip.length == #chain and known_tip.hash == tip.hash then
+        return true, "Chain is valid"
+    end
+
+    local valid, reason = self:validate_chain(chain)
+    if valid and tip then
+        validated_tips[self.file_name] = { length = #chain, hash = tip.hash }
+    end
+
+    return valid, reason
 end
 
 function Blockchain:validate_chain(chain)

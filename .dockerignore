@@ -8,3 +8,4 @@ assets
 docs
 app/logs
 app/*.tmp
+deploy
